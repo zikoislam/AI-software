@@ -1,0 +1,71 @@
+# =============================================================================
+# Omnichannel F-Commerce SaaS & Operations Engine — .gitignore
+# Node.js, Next.js, Express.js, TypeScript, Docker & Sensitive Secrets
+# =============================================================================
+
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build Outputs
+dist/
+build/
+.next/
+out/
+
+# Environment Variables & Sensitive Credentials
+# NEVER commit .env to version control
+.env
+.env*.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*.key
+*.cert
+
+# Database & Persistence Volumes
+*.mdf
+*.ldf
+
+# Local tooling & personal files (not part of the codebase)
+.commandcode/
+WiNToBootic_v2.2.1.zip
+WhatsApp Image *.jpeg
+*.ndf
+mssql_data/
+redis_data/
+qdrant_data/
+
+# Logs & Debugging
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.log
+logs/
+
+# Testing & Coverage
+coverage/
+.nyc_output/
+test-results/
+
+# Temporary & Scratch Files
+test-*.js
+scratch/
+tmp/
+temp/
+
+# IDE & OS Files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+

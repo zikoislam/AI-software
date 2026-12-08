@@ -1,0 +1,298 @@
+# =============================================================================
+# Production Docker Compose — Full Monorepo Orchestration
+# Services: mssql, redis, qdrant, migrate (one-shot), seed (optional), api, worker, web
+# Notes:
+# - Browser must call same-origin /api/v1 (web rewrites server-side to api service)
+# - Redis is required (no mock fallback in production by default)
+# - Background workers run in dedicated `worker` service (SERVICE_ROLE=worker)
+# =============================================================================
+
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: fcommerce_mssql_prod
+    restart: always
+    ports:
+      - "1433:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${DATABASE_SA_PASSWORD}"
+      MSSQL_PID: "Standard"
+    volumes:
+      - mssql_data:/var/opt/mssql
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+        reservations:
+          memory: 2G
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\"",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    networks:
+      - fcommerce_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: fcommerce_redis_prod
+    restart: always
+    ports:
+      - "6379:6379"
+    command: >
+      redis-server
+      --appendonly yes
+      --requirepass "${REDIS_PASSWORD}"
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 768M
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - fcommerce_net
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: fcommerce_qdrant_prod
+    restart: always
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:6333/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    networks:
+      - fcommerce_net
+
+  # One-shot DB bootstrap: create DB (if needed) + apply migrations
+  migrate:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: fcommerce_migrate_prod
+    restart: "no"
+    command: ["node", "dist/database/migrate.js"]
+    environment:
+      NODE_ENV: "production"
+      SERVICE_ROLE: "api"
+      ENABLE_WORKERS: "false"
+      DATABASE_HOST: "mssql"
+      DATABASE_PORT: "1433"
+      DATABASE_NAME: "${DATABASE_NAME:-FCommerceDB}"
+      DATABASE_USER: "${DATABASE_USER:-sa}"
+      DATABASE_SA_PASSWORD: "${DATABASE_SA_PASSWORD}"
+      REDIS_HOST: "redis"
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      QDRANT_URL: "http://qdrant:6333"
+      JWT_SECRET: "${JWT_SECRET}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET}"
+      JWT_ACCESS_EXPIRES_IN: "${JWT_ACCESS_EXPIRES_IN:-15m}"
+      JWT_REFRESH_EXPIRES_IN: "${JWT_REFRESH_EXPIRES_IN:-7d}"
+      META_APP_SECRET: "${META_APP_SECRET}"
+      META_VERIFY_TOKEN: "${META_VERIFY_TOKEN}"
+      INTEGRATIONS_TOKEN_ENCRYPTION_KEY: "${INTEGRATIONS_TOKEN_ENCRYPTION_KEY:-}"
+      APP_PUBLIC_URL: "${APP_PUBLIC_URL:-}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:3000}"
+      PORT: "5000"
+    depends_on:
+      mssql:
+        condition: service_healthy
+    networks:
+      - fcommerce_net
+
+  # Optional one-shot seed (enable with: docker compose -f docker-compose.prod.yml --profile seed up -d seed)
+  seed:
+    profiles: ["seed"]
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: fcommerce_seed_prod
+    restart: "no"
+    command: ["node", "dist/database/seeders/tenant.seeder.js"]
+    environment:
+      NODE_ENV: "production"
+      SERVICE_ROLE: "api"
+      ENABLE_WORKERS: "false"
+      DATABASE_HOST: "mssql"
+      DATABASE_PORT: "1433"
+      DATABASE_NAME: "${DATABASE_NAME:-FCommerceDB}"
+      DATABASE_USER: "${DATABASE_USER:-sa}"
+      DATABASE_SA_PASSWORD: "${DATABASE_SA_PASSWORD}"
+      REDIS_HOST: "redis"
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      QDRANT_URL: "http://qdrant:6333"
+      JWT_SECRET: "${JWT_SECRET}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET}"
+      META_APP_SECRET: "${META_APP_SECRET}"
+      META_VERIFY_TOKEN: "${META_VERIFY_TOKEN}"
+      INTEGRATIONS_TOKEN_ENCRYPTION_KEY: "${INTEGRATIONS_TOKEN_ENCRYPTION_KEY:-}"
+      APP_PUBLIC_URL: "${APP_PUBLIC_URL:-}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:3000}"
+      PORT: "5000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - fcommerce_net
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: fcommerce_api_prod
+    restart: always
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: "production"
+      SERVICE_ROLE: "api"
+      ENABLE_WORKERS: "false"
+      PORT: "5000"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:3000}"
+      DATABASE_HOST: "mssql"
+      DATABASE_PORT: "1433"
+      DATABASE_NAME: "${DATABASE_NAME:-FCommerceDB}"
+      DATABASE_USER: "${DATABASE_USER:-sa}"
+      DATABASE_SA_PASSWORD: "${DATABASE_SA_PASSWORD}"
+      REDIS_HOST: "redis"
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      QDRANT_URL: "http://qdrant:6333"
+      JWT_SECRET: "${JWT_SECRET}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET}"
+      JWT_ACCESS_EXPIRES_IN: "${JWT_ACCESS_EXPIRES_IN:-15m}"
+      JWT_REFRESH_EXPIRES_IN: "${JWT_REFRESH_EXPIRES_IN:-7d}"
+      META_APP_SECRET: "${META_APP_SECRET}"
+      META_VERIFY_TOKEN: "${META_VERIFY_TOKEN}"
+      INTEGRATIONS_TOKEN_ENCRYPTION_KEY: "${INTEGRATIONS_TOKEN_ENCRYPTION_KEY:-}"
+      APP_PUBLIC_URL: "${APP_PUBLIC_URL:-}"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - fcommerce_net
+
+  worker:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: fcommerce_worker_prod
+    restart: always
+    environment:
+      NODE_ENV: "production"
+      SERVICE_ROLE: "worker"
+      ENABLE_WORKERS: "true"
+      PORT: "5000"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:3000}"
+      DATABASE_HOST: "mssql"
+      DATABASE_PORT: "1433"
+      DATABASE_NAME: "${DATABASE_NAME:-FCommerceDB}"
+      DATABASE_USER: "${DATABASE_USER:-sa}"
+      DATABASE_SA_PASSWORD: "${DATABASE_SA_PASSWORD}"
+      REDIS_HOST: "redis"
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      QDRANT_URL: "http://qdrant:6333"
+      JWT_SECRET: "${JWT_SECRET}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET}"
+      JWT_ACCESS_EXPIRES_IN: "${JWT_ACCESS_EXPIRES_IN:-15m}"
+      JWT_REFRESH_EXPIRES_IN: "${JWT_REFRESH_EXPIRES_IN:-7d}"
+      META_APP_SECRET: "${META_APP_SECRET}"
+      META_VERIFY_TOKEN: "${META_VERIFY_TOKEN}"
+      INTEGRATIONS_TOKEN_ENCRYPTION_KEY: "${INTEGRATIONS_TOKEN_ENCRYPTION_KEY:-}"
+      APP_PUBLIC_URL: "${APP_PUBLIC_URL:-}"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - fcommerce_net
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_BACKEND_URL: "http://127.0.0.1:5000/api/v1"
+    container_name: fcommerce_web_prod
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: "production"
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      # Server-side Next rewrite target inside Docker network (browser uses /api/v1 same-origin)
+      NEXT_PUBLIC_BACKEND_URL: "http://api:5000/api/v1"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - fcommerce_net
+
+volumes:
+  mssql_data:
+  redis_data:
+  qdrant_data:
+
+networks:
+  fcommerce_net:
+    driver: bridge
+

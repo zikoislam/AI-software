@@ -1,0 +1,38 @@
+{
+  "name": "fcommerce-saas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Omnichannel F-Commerce SaaS & Operations Engine — Monorepo Root",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=apps/api",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "build": "npm run build:api && npm run build:web",
+    "build:api": "npm run build --workspace=apps/api",
+    "build:web": "npm run build --workspace=apps/web",
+    "typecheck": "npm run typecheck --workspace=apps/api && npm run typecheck --workspace=apps/web",
+    "test": "npm run test:api && npm run test:web",
+    "test:api": "npm run test --workspace=apps/api",
+    "test:api:unit": "npm run test:unit --workspace=apps/api",
+    "test:api:e2e": "npm run test:e2e --workspace=apps/api",
+    "test:web": "npm run test --workspace=apps/web",
+    "migrate": "npm run migrate --workspace=apps/api",
+    "seed": "npm run seed --workspace=apps/api",
+    "db:bootstrap": "npm run migrate --workspace=apps/api && npm run seed --workspace=apps/api",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f",
+    "docker:prod:up": "docker compose -f docker-compose.prod.yml up -d --build",
+    "docker:prod:down": "docker compose -f docker-compose.prod.yml down",
+    "docker:prod:logs": "docker compose -f docker-compose.prod.yml logs -f",
+    "ci": "npm run typecheck && npm run test:api:unit && npm run test:web && npm run build"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
+
